@@ -17,7 +17,7 @@ PowerSpy is a HACS-compatible Home Assistant custom integration for whole-home p
 
 ### HACS (custom repository)
 
-1. Add `https://github.com/<your-user>/powerspy` as a custom repository (type: Integration) in HACS.
+1. Add `https://github.com/arfoll/powerspy` as a custom repository (type: Integration) in HACS.
 2. Install **PowerSpy** and restart Home Assistant.
 3. Go to **Settings → Devices & Services → Add Integration → PowerSpy** and walk through the config flow.
 
