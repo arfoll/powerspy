@@ -29,12 +29,15 @@ from .const import (
     CONF_MIN_EDGE_W,
     CONF_PHASE_A_CURRENT,
     CONF_PHASE_A_ENTITY,
+    CONF_PHASE_A_INVERTER,
     CONF_PHASE_A_VOLTAGE,
     CONF_PHASE_B_CURRENT,
     CONF_PHASE_B_ENTITY,
+    CONF_PHASE_B_INVERTER,
     CONF_PHASE_B_VOLTAGE,
     CONF_PHASE_C_CURRENT,
     CONF_PHASE_C_ENTITY,
+    CONF_PHASE_C_INVERTER,
     CONF_PHASE_C_VOLTAGE,
     CONF_PINNED_PHASES,
     CONF_RECONCILE_WINDOW_S,
@@ -70,6 +73,7 @@ from .const import (
 )
 from .discovery import discover_entities
 from .engine.electrical import (
+    compute_reactive_pf,
     convert_current,
     convert_power,
     convert_voltage,
@@ -87,6 +91,11 @@ DIRECT_PHASE_KEYS = {
     CONF_PHASE_A_ENTITY: "a",
     CONF_PHASE_B_ENTITY: "b",
     CONF_PHASE_C_ENTITY: "c",
+}
+INVERTER_PHASE_KEYS = {
+    CONF_PHASE_A_INVERTER: "a",
+    CONF_PHASE_B_INVERTER: "b",
+    CONF_PHASE_C_INVERTER: "c",
 }
 CURRENT_KEYS = {
     CONF_TOTAL_CURRENT: "total",
@@ -325,6 +334,9 @@ class PowerSpyCoordinator:
                 if single_phase_only and phase != "total":
                     continue
                 add_role(cfg.get(key), {"kind": "meter", "phase": phase})
+            if not single_phase_only:
+                for key, phase in INVERTER_PHASE_KEYS.items():
+                    add_role(cfg.get(key), {"kind": "inverter_phase", "phase": phase})
             for key, phase in CURRENT_KEYS.items():
                 if has_individual_phases and phase == "total":
                     continue
@@ -470,6 +482,11 @@ class PowerSpyCoordinator:
                 value = _power_w_from_state(state)
                 if value is not None:
                     self._phase_cache[f"active:{phase}"] = value
+            elif kind == "inverter_phase":
+                phase = roles[0]["phase"]
+                value = _power_w_from_state(state)
+                if value is not None:
+                    self._phase_cache[f"inverter:{phase}"] = value
             elif kind == "current":
                 phase = roles[0]["phase"]
                 value = _current_a_from_state(state)
@@ -524,8 +541,21 @@ class PowerSpyCoordinator:
         active = self._phase_cache.get(f"active:{phase}")
         if active is None:
             return
+        inverter_w = self._phase_cache.get(f"inverter:{phase}")
         current = self._phase_cache.get(f"current:{phase}")
         voltage = self._phase_cache.get(f"voltage:{phase}")
+        if inverter_w is not None:
+            # Hybrid 3-phase inverter: load = grid_meter + inverter_output.
+            # Compute reactive power from the grid meter's (P_grid, I_grid, V)
+            # since grid-tie inverters operate near unity PF (Q_inv ~ 0).
+            q_grid, _ = compute_reactive_pf(active, current, voltage)
+            self.engine.ingest_meter_reading(
+                ts,
+                phase=phase,
+                active_w=active + inverter_w,
+                reactive_var=q_grid,
+            )
+            return
         self.engine.ingest_meter_reading(
             ts,
             phase=phase,
@@ -610,6 +640,12 @@ class PowerSpyCoordinator:
                 value = _power_w_from_state(new_state)
                 if value is not None:
                     self._phase_cache[f"active:{phase}"] = value
+                    self._ingest_direct_phase(ts, phase)
+            elif kind == "inverter_phase":
+                phase = role["phase"]
+                value = _power_w_from_state(new_state)
+                if value is not None:
+                    self._phase_cache[f"inverter:{phase}"] = value
                     self._ingest_direct_phase(ts, phase)
             elif kind == "current":
                 phase = role["phase"]

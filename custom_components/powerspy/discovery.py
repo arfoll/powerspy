@@ -612,6 +612,9 @@ def discover_entities(hass: Any) -> dict[str, Any]:
         "phase_a_entity": None,
         "phase_b_entity": None,
         "phase_c_entity": None,
+        "phase_a_inverter_entity": None,
+        "phase_b_inverter_entity": None,
+        "phase_c_inverter_entity": None,
         "total_current": None,
         "phase_a_current": None,
         "phase_b_current": None,
@@ -632,6 +635,9 @@ def discover_entities(hass: Any) -> dict[str, Any]:
         "a": [],
         "b": [],
         "c": [],
+        "grid_a": [],
+        "grid_b": [],
+        "grid_c": [],
         "solar": [],
         "export": [],
         "import": [],
@@ -663,7 +669,10 @@ def discover_entities(hass: Any) -> dict[str, Any]:
             role_candidates["import"].append(cand)
             continue
         if _contains_any(hay, INVERTER_AGGREGATE_HINTS):
-            role_candidates["inverter_other"].append(cand)
+            if phase in ("a", "b", "c") and "meter_phase_" in hay:
+                role_candidates[f"grid_{phase}"].append(cand)
+            else:
+                role_candidates["inverter_other"].append(cand)
             continue
         if "grid" in hay:
             role_candidates["grid_other"].append(cand)
@@ -711,6 +720,9 @@ def discover_entities(hass: Any) -> dict[str, Any]:
     phase_cands: dict[str, dict[str, Any] | None] = {
         p: pick(role_candidates[p]) for p in ("a", "b", "c")
     }
+    grid_phase_cands: dict[str, dict[str, Any] | None] = {
+        p: pick(role_candidates[f"grid_{p}"]) for p in ("a", "b", "c")
+    }
     solar_cand = pick(role_candidates["solar"])
     export_cand = pick(role_candidates["export"])
     import_cand = pick(role_candidates["import"])
@@ -719,9 +731,30 @@ def discover_entities(hass: Any) -> dict[str, Any]:
 
     if total_cand:
         main["total_entity"] = total_cand["entity_id"]
-    for phase in ("a", "b", "c"):
-        if phase_cands[phase]:
-            main[f"phase_{phase}_entity"] = phase_cands[phase]["entity_id"]
+    has_all_grid_phases = all(grid_phase_cands[p] is not None for p in ("a", "b", "c"))
+    has_all_direct_phases = all(phase_cands[p] is not None for p in ("a", "b", "c"))
+    hybrid_3p_derived = (
+        has_all_grid_phases
+        and has_all_direct_phases
+        and bool(
+            total_cand
+            or solar_cand
+            or battery_charge_cand
+            or battery_discharge_cand
+            or role_candidates["inverter_other"]
+        )
+    )
+    if hybrid_3p_derived:
+        # Hybrid 3-phase inverter home: per-phase load = grid_meter_phase + inverter_phase.
+        for phase in ("a", "b", "c"):
+            main[f"phase_{phase}_entity"] = grid_phase_cands[phase]["entity_id"]
+            main[f"phase_{phase}_inverter_entity"] = phase_cands[phase]["entity_id"]
+    else:
+        for phase in ("a", "b", "c"):
+            if phase_cands[phase]:
+                main[f"phase_{phase}_entity"] = phase_cands[phase]["entity_id"]
+            elif grid_phase_cands[phase]:
+                main[f"phase_{phase}_entity"] = grid_phase_cands[phase]["entity_id"]
     if solar_cand:
         main["solar_entity"] = solar_cand["entity_id"]
     if export_cand:
@@ -762,7 +795,8 @@ def discover_entities(hass: Any) -> dict[str, Any]:
     )
     has_all_phases = all(main[f"phase_{p}_entity"] for p in ("a", "b", "c"))
     phases_are_inverter_only = (
-        has_all_phases
+        not hybrid_3p_derived
+        and has_all_phases
         and total_cand is not None
         and bool(role_candidates["inverter_other"] or solar_cand or battery_charge_cand or battery_discharge_cand)
         and float(total_cand["value_w"]) > 150.0
@@ -817,6 +851,9 @@ def discover_entities(hass: Any) -> dict[str, Any]:
             "a",
             "b",
             "c",
+            "grid_a",
+            "grid_b",
+            "grid_c",
         )
         for c in role_candidates[role]
     }

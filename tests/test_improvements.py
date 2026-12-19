@@ -371,3 +371,47 @@ def test_guest_occupancy_and_hvac_temperature_pressure_exclusion():
     fusion.observe_edge(_edge("hp_t", t0 + 61, "total", 1400.0))
     assert fusion.get_model("sensor.cu401b_s_return_temperature") is None
 
+
+def test_modulating_hvac_binary_and_continuous_numeric_residual_regression():
+    # 1. Modulating HVAC binary compressor with wide wattage spread (800 W heating vs 2000 W DHW)
+    #    still reaches confidence because transition hit-rate is high.
+    fusion = SensorFusion()
+    comp = "binary_sensor.cu401b_s_compressor"
+    fusion.ingest_state(0.0, comp, "off", {"friendly_name": "CU401B Compressor"})
+    for i, w in enumerate([850.0, 2000.0, 950.0, 1950.0, 1100.0]):
+        t = 100.0 + i * 300.0
+        fusion.ingest_state(t, comp, "on", {"friendly_name": "CU401B Compressor"})
+        fusion.observe_edge(_edge(f"comp_on{i}", t + 1.0, "a", w))
+        fusion.ingest_state(t + 120.0, comp, "off", {"friendly_name": "CU401B Compressor"})
+        fusion.observe_edge(_edge(f"comp_off{i}", t + 121.0, "a", -w))
+    comp_model = fusion.get_model(comp)
+    assert comp_model is not None
+    assert fusion.is_confident(comp_model, "on") is True
+
+    # 2. Smoothly modulating numeric sensor (no sharp edges at all) learns phase & slope
+    #    purely from continuous residual regression in tick().
+    engine = PowerSpyEngine(PowerSpyConfig(topology="3_phase", min_edge_w=25.0))
+    mod_eid = "sensor.cu401b_s_compressor_modulation"
+    # Baseline off (phase a=200, b=150, c=100)
+    t = 0.0
+    engine.ingest_context_state(t, mod_eid, "0", {"unit_of_measurement": "%"}, domain="sensor")
+    for _ in range(4):
+        engine.ingest_meter_bundle(t, {"a": 200.0, "b": 150.0, "c": 100.0})
+        engine.tick(t)
+        t += 35.0
+    # Smooth ramp on phase C: 20 W per % modulation (20% -> +400 W ... 80% -> +1600 W)
+    for pct in (20, 30, 40, 50, 60, 70, 80, 65):
+        engine.ingest_context_state(t, mod_eid, str(pct), {"unit_of_measurement": "%"}, domain="sensor")
+        engine.ingest_meter_bundle(t, {"a": 200.0, "b": 150.0, "c": 100.0 + pct * 20.0})
+        engine.reconciler.accept_residual_change("c", now_ts=t)
+        engine.tick(t)
+        t += 35.0
+    mod_model = engine.fusion.get_model(mod_eid)
+    assert mod_model is not None
+    assert mod_model.phase == "c"
+    assert mod_model.numeric_slope_w == pytest.approx(20.0, rel=0.15)
+    assert engine.fusion.is_confident(mod_model, "on") is True
+    assert f"sensor:{mod_eid}" in engine.active_loads
+    assert engine.active_loads[f"sensor:{mod_eid}"].estimated_w == pytest.approx(1300.0, rel=0.15)
+
+

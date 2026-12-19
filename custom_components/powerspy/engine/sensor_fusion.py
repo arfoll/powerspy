@@ -268,6 +268,9 @@ class StatePowerLearner:
         self._last_states: dict[str, dict[str, Any]] = {}
         self._notifications: list[dict[str, Any]] = []
         self._transition_counts: dict[str, int] = {}
+        self._residual_baselines: dict[str, dict[str, float]] = {}
+        self._residual_samples: dict[str, dict[str, list[tuple[float, float]]]] = {}
+        self._last_residual_obs_ts: float = -1e9
         self._counter = 0
         self._clock = 0.0
 
@@ -1095,7 +1098,125 @@ class StatePowerLearner:
         model.numeric_slope_w = round(slope, 4)
         model.numeric_intercept_w = round(intercept, 3)
 
+    def observe_residual(
+        self, now_ts: float, phase_residuals: dict[str, float]
+    ) -> list[str]:
+        """Continuously correlate modulating numeric indicators against phase residual W.
+
+        Allows smoothly ramping inverter loads (e.g. heat pump compressor modulation %)
+        to learn their phase and linear W-per-unit slope even without sharp step edges.
+        Returns entity_ids whose models were updated and are now confident.
+        """
+        now_ts = float(now_ts)
+        if now_ts - self._last_residual_obs_ts < 30.0:
+            return []
+        self._last_residual_obs_ts = now_ts
+        if not phase_residuals:
+            return []
+
+        updated_confident: list[str] = []
+        for entity_id, rec in self._last_states.items():
+            if rec.get("kind") != "numeric" or not rec.get("usable"):
+                continue
+            num = rec.get("numeric")
+            if num is None:
+                continue
+            num_val = abs(float(num))
+            existing = self._models.get(entity_id)
+            if existing is not None and existing.dismissed:
+                continue
+
+            if not rec.get("active") or num_val <= self.config.numeric_threshold:
+                # Track EMA baseline residual per phase while this numeric load is off.
+                base_map = self._residual_baselines.setdefault(entity_id, {})
+                for phase, res_w in phase_residuals.items():
+                    if not math.isfinite(res_w):
+                        continue
+                    prev_b = base_map.get(phase)
+                    base_map[phase] = (
+                        float(res_w)
+                        if prev_b is None
+                        else 0.85 * prev_b + 0.15 * float(res_w)
+                    )
+                continue
+
+            base_map = self._residual_baselines.get(entity_id)
+            if not base_map:
+                continue
+            phase_bufs = self._residual_samples.setdefault(entity_id, {})
+            best_phase: str | None = None
+            best_score = 0.0
+            best_xs: list[float] = []
+            best_ys: list[float] = []
+            for phase, res_w in phase_residuals.items():
+                if phase not in base_map or not math.isfinite(res_w):
+                    continue
+                excess_w = float(res_w) - base_map[phase]
+                if excess_w < self.config.min_transition_w:
+                    continue
+                buf = phase_bufs.setdefault(phase, [])
+                buf.append((num_val, excess_w))
+                if len(buf) > self.config.max_samples:
+                    del buf[: len(buf) - self.config.max_samples]
+                if len(buf) >= 6:
+                    xs = [p[0] for p in buf]
+                    ys = [p[1] for p in buf]
+                    x_span = max(xs) - min(xs)
+                    if x_span > 0.15 * max(max(xs), 1e-6):
+                        corr = _pearson(xs, ys)
+                    else:
+                        # Constant active numeric level: evaluate tightness of excess_w.
+                        med_y = _median(ys)
+                        iqr = _percentile(ys, 0.75) - _percentile(ys, 0.25)
+                        corr = clamp(1.0 - (iqr / max(med_y, 1.0)) * 1.5, 0.0, 1.0)
+                    # Prefer higher correlation and stronger wattage signal.
+                    if corr >= 0.65:
+                        score = corr * min(1.0, len(buf) / 10.0)
+                        if score > best_score:
+                            best_score = score
+                            best_phase = phase
+                            best_xs = xs
+                            best_ys = ys
+
+            if best_phase is None:
+                continue
+
+            model = existing
+            if model is None:
+                model = SensorPowerModel(
+                    entity_id=entity_id,
+                    domain=str(rec.get("domain") or "sensor"),
+                    sensor_kind="numeric",
+                    phase=best_phase,
+                    name=str(rec.get("friendly_name") or entity_id),
+                )
+                self._models[entity_id] = model
+            model.phase = best_phase
+            model.observation_values = list(best_xs[-self.config.max_samples :])
+            model.observation_watts = list(best_ys[-self.config.max_samples :])
+            self._fit_numeric_slope(model)
+            model.state_samples["on"] = list(best_ys[-self.config.max_samples :])
+            model.state_watts_map["on"] = round(_median(best_ys), 3)
+            model.sample_count = len(model.state_samples["on"])
+            model.correlation_score = round(clamp(best_score, 0.0, 1.0), 4)
+            model.confidence = max(
+                self._state_confidence(model, "on"),
+                round(clamp(best_score * 0.9, 0.0, 0.92), 4),
+            )
+            model.last_updated_ts = now_ts
+            if self.is_confident(model, "on"):
+                updated_confident.append(entity_id)
+
+        return updated_confident
+
     # -------------------------------------------------------------- model queries
+    @staticmethod
+    def _is_modulating_hvac_model(model: SensorPowerModel) -> bool:
+        if model.domain == "climate":
+            return True
+        hay = f"{model.entity_id} {model.name}".lower()
+        return any(hint in hay for hint in NUMERIC_DIRECT_HINTS)
+
     def _consistency(self, model: SensorPowerModel, key: str) -> float:
         samples = model.state_samples.get(key, [])
         if not samples:
@@ -1110,6 +1231,19 @@ class StatePowerLearner:
                 abs(med), 1.0
             )
         raw_consistency = clamp(1.0 - spread * 2.5, 0.0, 1.0)
+        # Modulating HVAC/compressor binary/climate models legitimately vary wattage
+        # between heating and DHW modes; when transition hit-rate proves causality,
+        # use a gentler spread penalty instead of collapsing to 0.
+        if self._is_modulating_hvac_model(model) and len(samples) >= self.config.min_samples:
+            hit_rate = (
+                (model.matched_transitions + 1.0) / (model.total_transitions + 1.0)
+                if model.total_transitions > 0
+                else 1.0
+            )
+            if hit_rate >= 0.45:
+                floor = 0.62 if (hit_rate >= 0.6 and len(samples) >= 5) else 0.0
+                hvac_consistency = clamp(1.0 - spread * 0.65, floor, 1.0)
+                raw_consistency = max(raw_consistency, hvac_consistency)
         # For modulating numeric indicators (e.g. inverter heat pump thermal kW),
         # wattage varies proportionally with the numeric reading; evaluate fit
         # error against the learned linear slope so modulation isn't penalized.
@@ -1957,6 +2091,11 @@ class SensorFusion:
 
     def observe_edge(self, edge: PowerEdge) -> dict[str, Any] | None:
         return self.learner.observe_edge(edge)
+
+    def observe_residual(
+        self, now_ts: float, phase_residuals: dict[str, float]
+    ) -> list[str]:
+        return self.learner.observe_residual(now_ts, phase_residuals)
 
     def pop_state_notifications(self) -> list[dict[str, Any]]:
         return self.learner.pop_notifications()

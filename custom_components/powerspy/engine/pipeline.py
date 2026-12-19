@@ -1436,6 +1436,42 @@ class PowerSpyEngine:
         if reattributed:
             self._handle_reattributed_edges(reattributed, now_ts=now_ts)
         self.fusion.prune(now_ts)
+        # Feed phase residuals to continuous numeric modulation regression (rate-limited to 30s).
+        has_phases = any(p in self._latest_readings for p in ("a", "b", "c"))
+        res_phases = (
+            [p for p in ("a", "b", "c") if p in self._latest_readings]
+            if has_phases
+            else (["total"] if "total" in self._latest_readings else [])
+        )
+        if res_phases:
+            phase_residuals = {
+                p: max(0.0, self.reconciler.residual_power(p, now_ts=now_ts))
+                for p in res_phases
+            }
+            updated_eids = self.fusion.observe_residual(now_ts, phase_residuals)
+            for eid in updated_eids:
+                est = self.fusion.current_estimate(eid)
+                if est is None:
+                    continue
+                load_key = f"sensor:{eid}"
+                existing = self._active_loads.get(load_key)
+                if existing is None:
+                    self._active_loads[load_key] = ActiveLoad(
+                        load_id=load_key,
+                        name=str(est.get("name") or eid),
+                        source="sensor",
+                        phase=normalize_phase(est.get("phase") or "total"),
+                        estimated_w=float(est["estimated_w"]),
+                        confidence=float(est["confidence"]),
+                        started_ts=now_ts,
+                        reasons=list(est.get("reasons") or []),
+                        entity_id=eid,
+                        category="sensor",
+                    )
+                else:
+                    existing.estimated_w = float(est["estimated_w"])
+                    existing.confidence = float(est["confidence"])
+                    existing.phase = normalize_phase(est.get("phase") or existing.phase)
         pruned_edge_ids = self.pairer.prune(now_ts)
         for edge_id in pruned_edge_ids:
             load_key = f"edge:{edge_id}"

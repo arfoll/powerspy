@@ -28,12 +28,15 @@ from custom_components.powerspy.const import (  # noqa: E402
     CONF_GRID_IMPORT_ENTITY,
     CONF_PHASE_A_CURRENT,
     CONF_PHASE_A_ENTITY,
+    CONF_PHASE_A_INVERTER,
     CONF_PHASE_A_VOLTAGE,
     CONF_PHASE_B_CURRENT,
     CONF_PHASE_B_ENTITY,
+    CONF_PHASE_B_INVERTER,
     CONF_PHASE_B_VOLTAGE,
     CONF_PHASE_C_CURRENT,
     CONF_PHASE_C_ENTITY,
+    CONF_PHASE_C_INVERTER,
     CONF_PHASE_C_VOLTAGE,
     CONF_SOLAR_ENTITY,
     CONF_TOTAL_CURRENT,
@@ -54,6 +57,7 @@ from custom_components.powerspy.engine import (  # noqa: E402
     PowerSpyEngine,
 )
 from custom_components.powerspy.engine.electrical import (  # noqa: E402
+    compute_reactive_pf,
     convert_current,
     convert_power,
     convert_voltage,
@@ -281,6 +285,9 @@ def _auto_config(events: list[dict[str, Any]]) -> dict[str, Any]:
         CONF_PHASE_A_ENTITY,
         CONF_PHASE_B_ENTITY,
         CONF_PHASE_C_ENTITY,
+        CONF_PHASE_A_INVERTER,
+        CONF_PHASE_B_INVERTER,
+        CONF_PHASE_C_INVERTER,
         CONF_TOTAL_CURRENT,
         CONF_PHASE_A_CURRENT,
         CONF_PHASE_B_CURRENT,
@@ -444,6 +451,13 @@ def replay_events(
             if single_phase_only and phase != "total":
                 continue
             add_role(config.get(key), {"kind": "meter", "phase": phase})
+        if not single_phase_only:
+            for key, phase in (
+                (CONF_PHASE_A_INVERTER, "a"),
+                (CONF_PHASE_B_INVERTER, "b"),
+                (CONF_PHASE_C_INVERTER, "c"),
+            ):
+                add_role(config.get(key), {"kind": "inverter_phase", "phase": phase})
         for key, phase in (
             (CONF_TOTAL_CURRENT, "total"),
             (CONF_PHASE_A_CURRENT, "a"),
@@ -492,12 +506,24 @@ def replay_events(
         active = phase_cache.get(f"active:{phase}")
         if active is None:
             return
+        inverter_w = phase_cache.get(f"inverter:{phase}")
+        current = phase_cache.get(f"current:{phase}")
+        voltage = phase_cache.get(f"voltage:{phase}")
+        if inverter_w is not None:
+            q_grid, _ = compute_reactive_pf(active, current, voltage)
+            engine.ingest_meter_reading(
+                ts,
+                phase,
+                active_w=active + inverter_w,
+                reactive_var=q_grid,
+            )
+            return
         engine.ingest_meter_reading(
             ts,
             phase,
             active_w=active,
-            current_a=phase_cache.get(f"current:{phase}"),
-            voltage_v=phase_cache.get(f"voltage:{phase}"),
+            current_a=current,
+            voltage_v=voltage,
         )
 
     def ingest_flow(ts: float) -> None:
@@ -534,6 +560,13 @@ def replay_events(
                 value = _power_w_for_event(entity_id, state, attrs)
                 if value is not None:
                     phase_cache[f"active:{phase}"] = value
+                    ingest_phase(ts, phase)
+                    sample_series(ts)
+            elif kind == "inverter_phase":
+                phase = role["phase"]
+                value = _power_w_for_event(entity_id, state, attrs)
+                if value is not None:
+                    phase_cache[f"inverter:{phase}"] = value
                     ingest_phase(ts, phase)
                     sample_series(ts)
             elif kind == "current":

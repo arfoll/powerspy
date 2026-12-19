@@ -1367,3 +1367,51 @@ def test_net_load_passes_current_and_voltage():
     assert reading.power_factor == pytest.approx(2000.0 / 2300.0, rel=1e-3)
     assert reading.reactive_var is not None and reading.reactive_var > 0
     asyncio.run(coord.async_stop())
+
+
+def test_hybrid_three_phase_inverter_derived_load_and_pf():
+    states = [
+        FakeState("sensor.load_power", "2100", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        FakeState("sensor.meter_phase_a_active_power_2", "900", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        FakeState("sensor.meter_phase_b_active_power_2", "100", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        FakeState("sensor.meter_phase_c_active_power_2", "-100", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        FakeState("sensor.phase_a_power", "600", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        FakeState("sensor.phase_b_power", "300", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        FakeState("sensor.phase_c_power", "300", {"unit_of_measurement": "W", "device_class": "power", "state_class": "measurement"}),
+        # On phase A: P_grid=900 W, Q_grid=300 var -> S_grid=948.68 VA -> I_grid=4.1247 A at 230 V.
+        FakeState("sensor.meter_phase_a_current", "4.1247", {"unit_of_measurement": "A", "device_class": "current", "state_class": "measurement"}),
+        FakeState("sensor.meter_phase_a_voltage", "230.0", {"unit_of_measurement": "V", "device_class": "voltage", "state_class": "measurement"}),
+    ]
+    hass = FakeHass(states=states)
+    disc = discovery.discover_entities(hass)
+    assert disc["topology"] == const.TOPOLOGY_3_PHASE
+    assert disc["main"]["phase_a_entity"] == "sensor.meter_phase_a_active_power_2"
+    assert disc["main"]["phase_a_inverter_entity"] == "sensor.phase_a_power"
+
+    entry = FakeEntry(
+        entry_id="entry_hybrid",
+        data={
+            const.CONF_TOPOLOGY: const.TOPOLOGY_3_PHASE,
+            const.CONF_PHASE_A_ENTITY: "sensor.meter_phase_a_active_power_2",
+            const.CONF_PHASE_B_ENTITY: "sensor.meter_phase_b_active_power_2",
+            const.CONF_PHASE_C_ENTITY: "sensor.meter_phase_c_active_power_2",
+            const.CONF_PHASE_A_INVERTER: "sensor.phase_a_power",
+            const.CONF_PHASE_B_INVERTER: "sensor.phase_b_power",
+            const.CONF_PHASE_C_INVERTER: "sensor.phase_c_power",
+            const.CONF_PHASE_A_CURRENT: "sensor.meter_phase_a_current",
+            const.CONF_PHASE_A_VOLTAGE: "sensor.meter_phase_a_voltage",
+            const.CONF_AUTO_WATCH: [],
+        },
+    )
+    coord = PowerSpyCoordinator(hass, entry)
+    asyncio.run(coord.async_start())
+    ra = coord.engine._latest_readings["a"]
+    rb = coord.engine._latest_readings["b"]
+    rc = coord.engine._latest_readings["c"]
+    assert ra.active_w == pytest.approx(1500.0)
+    assert rb.active_w == pytest.approx(400.0)
+    assert rc.active_w == pytest.approx(200.0)
+    # Q_grid (~300 var) preserved on P_load=1500 W -> PF ~ 1500 / hypot(1500, 300) = 0.9806.
+    assert ra.reactive_var == pytest.approx(300.0, abs=5.0)
+    assert ra.power_factor == pytest.approx(0.9806, rel=1e-2)
+    asyncio.run(coord.async_stop())
