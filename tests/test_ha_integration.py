@@ -328,6 +328,29 @@ def install_ha_stubs() -> None:
     frontend.async_remove_panel = lambda hass, path: hass._panels.pop(path, None)
     frontend.add_extra_js_url = lambda hass, url: hass._extra_js.append(url)
 
+    panel_custom = _module("homeassistant.components.panel_custom")
+
+    def async_register_panel(hass, **kwargs):
+        config = dict(kwargs.get("config") or {})
+        config["_panel_custom"] = {
+            "name": kwargs.get("webcomponent_name"),
+            "module_url": kwargs.get("module_url"),
+            "embed_iframe": kwargs.get("embed_iframe", False),
+            "trust_external": kwargs.get("trust_external", False),
+            "handle_safe_area": kwargs.get("handle_safe_area", False),
+        }
+        frontend.async_register_built_in_panel(
+            hass,
+            component_name="custom",
+            sidebar_title=kwargs.get("sidebar_title"),
+            sidebar_icon=kwargs.get("sidebar_icon"),
+            frontend_url_path=kwargs.get("frontend_url_path"),
+            config=config,
+            require_admin=kwargs.get("require_admin", False),
+        )
+
+    panel_custom.async_register_panel = async_register_panel
+
     http = _module("homeassistant.components.http")
 
     class StaticPathConfig:
@@ -1183,6 +1206,11 @@ def test_setup_entry_registers_services_frontend_and_unload():
         assert const.SERVICE_PROMOTE_SENSOR_LINK in {s for _, s in hass.services.registered}
         assert hass._ws_commands
         assert const.PANEL_URL_PATH in hass._panels
+        panel = hass._panels[const.PANEL_URL_PATH]
+        assert panel["component_name"] == "custom"
+        custom_config = panel["config"]["_panel_custom"]
+        assert custom_config["name"] == "powerspy-panel"
+        assert custom_config["module_url"] == f"{const.URL_BASE}/powerspy-panel.js"
         assert hass.http.static_paths
         assert hass._state_listeners  # subscribed to configured entities
 

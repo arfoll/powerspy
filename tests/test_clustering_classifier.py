@@ -4,6 +4,7 @@ import pytest
 
 from custom_components.powerspy.engine import (
     BayesianClassifier,
+    ClassifierConfig,
     ContextCue,
     EdgePairer,
     LearnedCluster,
@@ -280,6 +281,50 @@ def test_classifier_fridge_periodic_boost_and_confirmed_cluster_precedence():
     assert hp_guesses[0].name == "My Heat Pump"
     assert hp_guesses[0].confidence > 0.5
     assert any("Confirmed cluster" in reason for reason in hp_guesses[0].reasons)
+
+
+def test_classifier_heat_pump_signature_ranks_heat_pump_over_air_conditioner():
+    classifier = BayesianClassifier(ClassifierConfig(top_n=8, tz_name="UTC"))
+    hp_cluster = LearnedCluster(
+        cluster_id="c_hp_cycle",
+        name="Heat pump cycles",
+        category="hvac",
+        phase="a",
+        mean_w=1400.0,
+        std_w=80.0,
+        mean_pf=0.82,
+        mean_duration_s=3000.0,
+        typical_period_s=1800.0,
+        period_std_s=90.0,
+        period_count=3,
+        count=3,
+    )
+    cycle = make_cycle("hp_cy", 10000.0, "a", 1400.0, 3000.0, pf=0.82)
+    cycle.cluster_id = hp_cluster.cluster_id
+    edge = PowerEdge(
+        id="hp_on",
+        ts=10000.0,
+        phase="a",
+        delta_w=1400.0,
+        pf=0.82,
+        rise_time_s=18.0,
+        pre_w=100.0,
+        post_w=1500.0,
+    )
+    guesses = classifier.classify_cycle(
+        cycle,
+        edge,
+        clusters=[hp_cluster],
+        sensor_models=[],
+        cues=[],
+        occupancy_mode="home",
+        now_ts=cycle.end_ts,
+    )
+    assert guesses[0].prior_id in ("heat_pump_compressor", "heat_pump_inverter")
+    assert any("Heat pump signature" in reason for reason in guesses[0].reasons)
+    hp = next(g for g in guesses if g.prior_id == "heat_pump_compressor")
+    ac = next(g for g in guesses if g.prior_id == "air_conditioner")
+    assert hp.confidence > ac.confidence
 
 
 def test_classifier_sensor_model_candidate():

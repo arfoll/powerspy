@@ -9,7 +9,7 @@ from typing import Any
 
 try:  # Home Assistant is optional for the pure-Python offline engine/tools.
     import voluptuous as vol
-    from homeassistant.components import frontend
+    from homeassistant.components import frontend, panel_custom
     from homeassistant.core import HomeAssistant, ServiceCall
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers import config_validation as cv
@@ -90,15 +90,17 @@ async def _async_register_frontend(hass: HomeAssistant, coordinator: PowerSpyCoo
     panel_flag = f"{DOMAIN}_panel_registered"
     try:
         if panel_enabled:
-            result = frontend.async_register_built_in_panel(
+            result = panel_custom.async_register_panel(
                 hass,
-                component_name=DOMAIN,
+                frontend_url_path=PANEL_URL_PATH,
+                webcomponent_name="powerspy-panel",
                 sidebar_title=PANEL_TITLE,
                 sidebar_icon=PANEL_ICON,
-                frontend_url_path=PANEL_URL_PATH,
-                config={"module_url": f"{URL_BASE}/powerspy-panel.js"},
-                require_admin=False,
+                module_url=f"{URL_BASE}/powerspy-panel.js",
                 embed_iframe=False,
+                trust_external=False,
+                config={},
+                require_admin=False,
             )
             if inspect.isawaitable(result):
                 await result

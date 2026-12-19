@@ -128,6 +128,28 @@ class BayesianClassifier:
         cv = cluster.period_std_s / max(cluster.typical_period_s, 1.0)
         return cv <= 0.35
 
+    def _heat_pump_signature(
+        self,
+        edge: PowerEdge,
+        cycle: LoadCycle | None,
+        periodic_cluster: LearnedCluster | None,
+    ) -> list[str]:
+        """Collect electrical signs typical of a heat pump compressor/cycle."""
+        signals: list[str] = []
+        if edge.rise_time_s and edge.rise_time_s >= 8.0:
+            signals.append("slow ramp")
+        if edge.pf is not None and 0.55 <= abs(edge.pf) <= 0.97:
+            signals.append("inductive PF")
+        if cycle is not None and cycle.duration_s >= 900:
+            signals.append("long run")
+        if periodic_cluster is not None and self._is_cluster_periodic(periodic_cluster):
+            period = periodic_cluster.typical_period_s or 0.0
+            if 300.0 <= period <= 5400.0:
+                signals.append("periodic cycling")
+        if edge.inrush_ratio and edge.inrush_ratio >= 1.5:
+            signals.append("compressor inrush")
+        return signals
+
     def _cue_reasons(
         self, prior: AppliancePrior, cues: list[ContextCue], ref_ts: float
     ) -> tuple[float, list[str]]:
@@ -371,6 +393,13 @@ class BayesianClassifier:
                 reasons.append(f"Slow ramp ({edge.rise_time_s:.0f}s) typical of inverter/VFD")
             elif prior.pf_min >= 0.94:
                 score -= 0.35
+
+        # --- heat pump signature detection
+        if prior.id.startswith("heat_pump"):
+            signals = self._heat_pump_signature(edge, cycle, periodic_cluster)
+            if len(signals) >= 2:
+                score += 0.18 * min(4, len(signals))
+                reasons.append("Heat pump signature: " + ", ".join(signals))
 
         # --- user feedback adjustment for catalog priors
         adj = self._prior_adjustments.get(prior.id, 0.0)

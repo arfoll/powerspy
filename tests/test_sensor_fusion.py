@@ -212,6 +212,26 @@ def test_contextual_cues_water_humidity_air_quality_and_expiry():
     assert fusion.active_cues(5000.0) == []
 
 
+def test_outdoor_temperature_emits_heating_and_cooling_demand_cues():
+    fusion = SensorFusion()
+    attrs = {
+        "unit_of_measurement": "°C",
+        "device_class": "temperature",
+        "friendly_name": "Outdoor Temperature",
+    }
+    cold = fusion.ingest_state(
+        100.0, "sensor.outdoor_temperature", "4.0", attrs, domain="sensor"
+    )
+    assert any(c.cue_type == "outdoor_cold" and c.magnitude == 4.0 for c in cold)
+    assert not any(c.cue_type == "temp_rise" for c in cold)
+
+    hot = fusion.ingest_state(
+        500.0, "sensor.outdoor_temperature", "28.0", attrs, domain="sensor"
+    )
+    assert any(c.cue_type == "outdoor_hot" and c.magnitude == 28.0 for c in hot)
+    assert any(c.cue_type == "outdoor_cold" for c in fusion.active_cues(500.0))
+
+
 def test_specialized_side_channel_cues_and_occupancy_modes():
     fusion = SensorFusion()
     midday = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc).timestamp()

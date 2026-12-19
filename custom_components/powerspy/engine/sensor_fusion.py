@@ -199,6 +199,9 @@ class CueBusConfig:
     temp_ttl_s: float = 300.0
     temp_window_s: float = 300.0
     temp_rise_c: float = 1.0
+    outdoor_ttl_s: float = 900.0
+    outdoor_cold_c: float = 10.0
+    outdoor_hot_c: float = 24.0
     vibration_ttl_s: float = 120.0
     contact_ttl_s: float = 180.0
     network_ttl_s: float = 180.0
@@ -1536,6 +1539,8 @@ class ContextCueBus:
         gap = 10.0 if cue_type in ("water_flow", "acoustic_spike", "illuminance_jump") else 30.0
         if cue_type in ("vibration", "contact_open", "network_active"):
             gap = 1.0
+        if cue_type in ("outdoor_cold", "outdoor_hot"):
+            gap = 300.0
         if last is not None and ts - last < gap:
             return None
         cue = ContextCue(
@@ -1821,19 +1826,51 @@ class ContextCueBus:
                 self._append_history(entity_id, ts, value)
             return cues
 
-        # ---- Temperature rise cues
+        # ---- Temperature rise / outdoor demand cues
         is_temperature = domain == "sensor" and (
             dc == "temperature"
             or unit in ("°c", "°f")
             or "temperature" in haystack
         )
         if is_temperature:
-            if (
-                value is not None
-                and "outdoor" not in haystack
-                and "outside" not in haystack
-                and "weather" not in haystack
-            ):
+            if value is not None:
+                is_outdoor = any(
+                    word in haystack for word in ("outdoor", "outside", "weather")
+                )
+                if is_outdoor:
+                    if value <= self.config.outdoor_cold_c:
+                        label = (
+                            f"Outdoor cold {value:g}{unit_raw or '°C'} "
+                            "(heating demand)"
+                        )
+                        cue = self._emit(
+                            ts,
+                            entity_id,
+                            "outdoor_cold",
+                            area,
+                            value,
+                            self.config.outdoor_ttl_s,
+                            label,
+                        )
+                        if cue:
+                            cues.append(cue)
+                    elif value >= self.config.outdoor_hot_c:
+                        label = (
+                            f"Outdoor hot {value:g}{unit_raw or '°C'} "
+                            "(cooling demand)"
+                        )
+                        cue = self._emit(
+                            ts,
+                            entity_id,
+                            "outdoor_hot",
+                            area,
+                            value,
+                            self.config.outdoor_ttl_s,
+                            label,
+                        )
+                        if cue:
+                            cues.append(cue)
+                    return cues
                 prior = self._prior_points(entity_id, ts, self.config.temp_window_s)
                 if prior:
                     min_ts, min_val = min(prior, key=lambda item: item[1])
