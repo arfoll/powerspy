@@ -1,0 +1,13 @@
+{
+  "domain": "powerspy",
+  "name": "PowerSpy",
+  "version": "0.1.0",
+  "config_flow": true,
+  "iot_class": "local_push",
+  "integration_type": "service",
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "requirements": [],
+  "codeowners": [],
+  "documentation": "https://github.com/brendan/powerspy",
+  "issue_tracker": "https://github.com/brendan/powerspy/issues"
+}

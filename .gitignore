@@ -1,0 +1,22 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local Home Assistant history exports & replay artifacts (personal data)
+data/
+replay_report*.html
+*.replay.json
+tools/fetch_my_ha.sh
+log.txt
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,133 @@
+label_load:
+  name: Label a discovered load
+  description: Rename/categorize a discovered cluster and optionally promote it to a Virtual Energy Meter.
+  fields:
+    cluster_id:
+      name: Cluster ID
+      description: Discovered cluster identifier (for example c0001).
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      description: Human-friendly appliance name.
+      required: true
+      selector:
+        text:
+    category:
+      name: Category
+      description: Optional appliance category.
+      required: false
+      selector:
+        text:
+    track_energy:
+      name: Track in Energy Dashboard
+      description: Create persistent virtual power and energy entities for this cluster.
+      required: false
+      selector:
+        boolean:
+    linked_entity_id:
+      name: Linked entity
+      description: Optional Home Assistant entity associated with this load.
+      required: false
+      selector:
+        entity:
+
+merge_loads:
+  name: Merge discovered loads
+  description: Merge duplicate load clusters into a target cluster.
+  fields:
+    source_id:
+      name: Source cluster ID
+      description: Cluster that will be merged and removed.
+      required: true
+      selector:
+        text:
+    target_id:
+      name: Target cluster ID
+      description: Cluster that should be kept.
+      required: true
+      selector:
+        text:
+
+dismiss_load:
+  name: Dismiss discovered load
+  description: Ignore a noisy or false-positive discovered cluster.
+  fields:
+    cluster_id:
+      name: Cluster ID
+      description: Cluster to dismiss.
+      required: true
+      selector:
+        text:
+
+confirm_event:
+  name: Confirm detection event
+  description: Provide ground-truth feedback on a recent detection event.
+  fields:
+    event_id:
+      name: Event ID
+      description: Event identifier (for example ev000003).
+      required: true
+      selector:
+        text:
+    label:
+      name: Label
+      description: Correct appliance label.
+      required: false
+      selector:
+        text:
+    correct:
+      name: Correct
+      description: Whether the existing guess was correct.
+      required: false
+      selector:
+        boolean:
+    cluster_id:
+      name: Cluster ID
+      description: Optional cluster to update.
+      required: false
+      selector:
+        text:
+    name:
+      name: Name
+      description: Optional updated cluster name.
+      required: false
+      selector:
+        text:
+    track_energy:
+      name: Track in Energy Dashboard
+      description: Promote the cluster to a virtual meter.
+      required: false
+      selector:
+        boolean:
+
+promote_sensor_link:
+  name: Promote sensor power model
+  description: Promote or unlink an auto-learned non-power sensor power footprint.
+  fields:
+    entity_id:
+      name: Entity
+      description: Entity whose learned power model should be promoted/unlinked.
+      required: true
+      selector:
+        entity:
+    promoted:
+      name: Promoted
+      description: True to create a virtual meter, false to unlink/remove it.
+      required: false
+      default: true
+      selector:
+        boolean:
+    dismissed:
+      name: Dismissed
+      description: True to dismiss a falsely correlated sensor model so it no longer claims edges.
+      required: false
+      selector:
+        boolean:
+    name:
+      name: Virtual meter name
+      description: Optional display name override.
+      required: false
+      selector:
+        text:

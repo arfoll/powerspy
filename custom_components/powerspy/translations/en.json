@@ -1,0 +1,79 @@
+{
+  "config": {
+    "error": {
+      "invalid_min_edge": "Minimum detection step must be between 1 and 5000 W."
+    },
+    "step": {
+      "user": {
+        "title": "PowerSpy — Main meters",
+        "description": "Choose the meter topology and main entity IDs. Auto-discovered suggestions are pre-filled.",
+        "data": {
+          "topology": "Meter topology",
+          "total_entity": "Total / single-phase load power",
+          "total_current": "Total / single-phase current",
+          "total_voltage": "Total / single-phase voltage",
+          "phase_a_entity": "Phase A load power",
+          "phase_b_entity": "Phase B load power",
+          "phase_c_entity": "Phase C load power",
+          "phase_a_current": "Phase A current",
+          "phase_b_current": "Phase B current",
+          "phase_c_current": "Phase C current",
+          "phase_a_voltage": "Phase A voltage",
+          "phase_b_voltage": "Phase B voltage",
+          "phase_c_voltage": "Phase C voltage",
+          "grid_import_entity": "Grid import",
+          "grid_export_entity": "Grid export",
+          "solar_entity": "Solar production",
+          "battery_charge_entity": "Battery charge",
+          "battery_discharge_entity": "Battery discharge"
+        }
+      },
+      "submeters": {
+        "title": "PowerSpy — Sub-meters",
+        "description": "Select existing power sub-meters to subtract from the aggregate. Unsafe candidates and thermal sensors are filtered out automatically.",
+        "data": {
+          "submeters": "Sub-meter power entities"
+        }
+      },
+      "context": {
+        "title": "PowerSpy — Contextual & specialized sensors",
+        "description": "Choose contextual entity categories to auto-watch and optionally include or exclude specific entities.",
+        "data": {
+          "auto_watch": "Auto-watch categories",
+          "contextual_entities": "Additional contextual entities",
+          "exclude_entities": "Exclude entities"
+        }
+      },
+      "tuning": {
+        "title": "PowerSpy — Tuning",
+        "description": "Tune edge detection, reconciliation, and sidebar panel visibility.",
+        "data": {
+          "min_edge_w": "Minimum detection step (W)",
+          "sensitivity": "Sensitivity preset",
+          "reconcile_window_s": "Sub-meter reconciliation window (s)",
+          "region": "Regional grid / appliance catalog profile",
+          "sidebar_panel": "Register PowerSpy sidebar panel"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PowerSpy — Options",
+        "description": "Adjust sub-meters, contextual entities, and detection tuning.",
+        "data": {
+          "submeters": "Sub-meter power entities",
+          "auto_watch": "Auto-watch contextual categories",
+          "contextual_entities": "Additional contextual entities",
+          "exclude_entities": "Exclude entities",
+          "min_edge_w": "Minimum detection step (W)",
+          "sensitivity": "Sensitivity preset",
+          "reconcile_window_s": "Sub-meter reconciliation window (s)",
+          "region": "Regional grid / appliance catalog profile",
+          "sidebar_panel": "Register PowerSpy sidebar panel"
+        }
+      }
+    }
+  }
+}
